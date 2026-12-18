@@ -9,6 +9,11 @@ using AnkiTools.Domain.Models;
 using AnkiTools.Infrastructure.AnkiConnect;
 using AnkiTools.Infrastructure.OpenAI;
 
+var dotenv = DotNetEnv.Env.NoEnvVars().TraversePath().Load()
+    .Where(pair => pair.Key == "OPENAI_API_KEY")
+    .Select(pair => pair.Value)
+    .LastOrDefault();
+
 var builder = Host.CreateDefaultBuilder(args);
 
 // ✅ FORCER Development au démarrage
@@ -24,7 +29,7 @@ builder.ConfigureAppConfiguration((context, config) =>
 
     if (context.HostingEnvironment.IsDevelopment())
     {
-        config.AddUserSecrets<Program>(optional: false);
+        config.AddUserSecrets<Program>(optional: true);
         Console.WriteLine("[DEBUG] User Secrets ajoutés");
     }
 });
@@ -33,16 +38,15 @@ builder.ConfigureServices((context, services) =>
 {
     var configuration = context.Configuration;
 
-    Console.WriteLine("[DEBUG] ===== Configuration Debug =====");
-    Console.WriteLine($"[DEBUG] OpenAI:ApiKey exists: {configuration["OpenAI:ApiKey"] != null}");
-    Console.WriteLine($"[DEBUG] OpenAI:ApiKey value: {configuration["OpenAI:ApiKey"]}");
-    Console.WriteLine($"[DEBUG] OPENAI_API_KEY env: {Environment.GetEnvironmentVariable("OPENAI_API_KEY")}");
-    Console.WriteLine("[DEBUG] ==============================");
+    var openAiApiKey = new[]
+    {
+        Environment.GetEnvironmentVariable("OPENAI_API_KEY"),
+        dotenv,
+        configuration["OpenAI:ApiKey"]
+    }.FirstOrDefault(key => !string.IsNullOrWhiteSpace(key));
 
-    var openAiApiKey = configuration["OpenAI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY");
-
-    if (string.IsNullOrWhiteSpace(openAiApiKey))
-        throw new InvalidOperationException("Clé API OpenAI non configurée.");
+    if (openAiApiKey is null)
+        throw new InvalidOperationException("Clé API OpenAI non configurée. Renseignez OPENAI_API_KEY dans le fichier .env ou dans les variables d'environnement.");
 
     services.AddHttpClient();
     services.AddSingleton<ICardGenerator>(_ => new OpenAICardGenerator(openAiApiKey));
@@ -66,9 +70,9 @@ try
     // Créer un workflow pour l'anglais
     var englishWorkflow = workflowFactory.CreateWorkflow(Language.English);
 
-    // Générer une fiche pour le mot "swing"
-    Console.WriteLine("🔄 Génération de la fiche pour 'swing'...");
-    var flashCard = await englishWorkflow.ExecuteAsync("swing");
+    // Générer une fiche pour le mot "legroom"
+    Console.WriteLine("🔄 Génération de la fiche pour 'legroom'...");
+    var flashCard = await englishWorkflow.ExecuteAsync("legroom");
 
     Console.WriteLine($"✅ Fiche créée avec succès pour '{flashCard.Word}'");
     Console.WriteLine($"   Traduction: {flashCard.Content.Translation}");

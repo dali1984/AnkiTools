@@ -44,11 +44,11 @@ public class AnkiConnectService : IAnkiConnector
         {
             deckName = flashCard.DeckName,
             modelName = "Cloze",
-            fields = new
+            fields = new Dictionary<string, string>
             {
-                Text = textField,
-                Back = backExtraField,
-                Extra = ""
+                ["Text"] = textField,
+                ["Back Extra"] = backExtraField,
+                ["Read"] = readField
             },
             options = new
             {

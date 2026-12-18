@@ -17,40 +17,23 @@
 2. Créez une nouvelle clé API
 3. Copiez la clé (elle ne sera affichée qu'une seule fois)
 
-### Étape 2 : Stocker la clé localement avec .NET User Secrets
+### Étape 2 : Configurer le fichier `.env`
 
-Les **User Secrets** stockent votre clé API de manière sécurisée en dehors de votre dossier de projet. Elle ne sera **jamais commitée** dans Git.
-
-**Dans PowerShell, naviguez vers le répertoire du projet AnkiTools :**
+À la racine du dépôt, créez un fichier `.env` à partir de `.env.example` s'il n'existe pas déjà :
 
 ```powershell
-cd E:\git\AnkiTools\AnkiTools
+Copy-Item .env.example .env
 ```
 
-**Puis, stockez votre clé API :**
+Ouvrez `.env` et renseignez votre clé :
 
-```powershell
-dotnet user-secrets set "OpenAI:ApiKey" "sk-proj-xxxxxxxxxxxxxxx"
+```dotenv
+OPENAI_API_KEY=votre_cle_api
 ```
 
-Remplacez `"sk-proj-xxxxxxxxxxxxxxx"` par votre clé API réelle.
+Le fichier `.env` est ignoré par Git. Il contient néanmoins la clé en clair : protégez l'accès au fichier et ne le partagez pas. L'application cherche le `.env` dans le répertoire courant puis dans ses parents ; lancez-la depuis la racine du dépôt ou le dossier `AnkiTools`.
 
-✅ **C'est tout !** Votre clé est maintenant stockée de manière sécurisée dans :
-- **Windows** : `%APPDATA%\Microsoft\UserSecrets\a986530a-307e-49c9-a0eb-71f61eae1e8f\secrets.json`
-- **Mac/Linux** : `~/.microsoft/usersecrets/a986530a-307e-49c9-a0eb-71f61eae1e8f/secrets.json`
-
-### Étape 3 : Vérifier la configuration
-
-Pour vérifier que la clé a été stockée correctement :
-
-```powershell
-dotnet user-secrets list
-```
-
-Vous devriez voir :
-```
-OpenAI:ApiKey = ***
-```
+La clé peut aussi être fournie par la variable d'environnement `OPENAI_API_KEY` ou, pour une configuration existante, par `OpenAI:ApiKey` dans les User Secrets en développement. La priorité est : variable d'environnement `OPENAI_API_KEY`, fichier `.env`, puis `OpenAI:ApiKey`. Les valeurs vides sont ignorées.
 
 ---
 
@@ -58,17 +41,11 @@ OpenAI:ApiKey = ***
 
 Par défaut, l'application se connecte à AnkiConnect sur `http://localhost:8765`.
 
-Si vous utilisez une URL différente, créez un fichier `appsettings.local.json` dans le répertoire `AnkiTools` :
+Pour utiliser une autre URL sans modifier le fichier versionné, définissez la variable d'environnement `AnkiConnect__Url` avant de lancer l'application :
 
-```json
-{
-  "AnkiConnect": {
-	"Url": "http://votre-url:port"
-  }
-}
+```powershell
+$env:AnkiConnect__Url = "http://votre-url:port"
 ```
-
-> ⚠️ **Important** : Ce fichier est exclu de Git (ajouté à `.gitignore`), il reste local.
 
 ---
 
@@ -83,38 +60,19 @@ dotnet run
 
 ## 🔐 Sécurité
 
-### Ordre de résolution des configurations
-
-L'application charge la configuration dans cet ordre de priorité :
-
-1. **User Secrets** (développement local) ← Votre clé API
-2. **appsettings.local.json** (développement local, exclu de Git)
-3. **appsettings.json** (versionné, pour les paramètres publics)
-4. **Variables d'environnement** (production)
-
-### Points importants
-
-- ✅ **User Secrets** ne sont jamais commitées
-- ✅ **appsettings.local.json** est dans `.gitignore`
-- ✅ Votre clé API ne quittera jamais votre machine
-- ✅ En production, utilisez des variables d'environnement ou un gestionnaire de secrets (Azure Key Vault, AWS Secrets Manager, etc.)
+- Ne versionnez et ne partagez jamais votre clé ou votre fichier `.env`.
+- La clé est transmise à OpenAI lors des appels API. En production, préférez une variable d'environnement ou un gestionnaire de secrets.
+- Le générateur utilise actuellement OpenAI et le modèle `gpt-4o-mini`. L'interface `ICardGenerator` permet d'ajouter un autre fournisseur, mais changer de fournisseur nécessitera une implémentation et une configuration adaptées : modifier uniquement le `.env` ne suffit pas.
 
 ---
 
 ## ❓ FAQ
 
-**Q: Où est stockée ma clé API ?**  
-R: Les User Secrets sont stockées dans votre dossier utilisateur, pas dans le répertoire du projet.
+**Q: Si je clone le dépôt sur une autre machine, comment configurer la clé ?**  
+R: Copiez `.env.example` vers `.env` puis renseignez la clé sur cette machine.
 
-**Q: Si je clone le repo sur une autre machine, comment configure-je la clé ?**  
-R: Répétez l'étape 2 ci-dessus sur la nouvelle machine.
-
-**Q: Comment supprimer ma clé API stockée ?**  
-R: Exécutez : `dotnet user-secrets remove "OpenAI:ApiKey"`  
-Ou supprimez le fichier : `dotnet user-secrets clear`
-
-**Q: Puis-je utiliser une variable d'environnement à la place ?**  
-R: Oui ! L'application cherche aussi `OPENAI_API_KEY`. Mais les User Secrets sont recommandés pour le développement.
+**Q: Comment supprimer ma clé locale ?**  
+R: Supprimez sa valeur dans `.env`. Si elle est également définie dans une variable d'environnement ou dans les User Secrets, supprimez-la aussi de ces sources.
 
 ---
 
@@ -123,7 +81,3 @@ R: Oui ! L'application cherche aussi `OPENAI_API_KEY`. Mais les User Secrets son
 - [Microsoft: User Secrets](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets)
 - [OpenAI API Documentation](https://platform.openai.com/docs)
 - [AnkiConnect API](https://github.com/FooSoft/anki-connect)
-
----
-
-**Dernière mise à jour** : Configuration pour .NET 10 avec User Secrets
