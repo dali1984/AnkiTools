@@ -1,7 +1,6 @@
 namespace AnkiTools.Infrastructure.AnkiConnect;
 
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using AnkiTools.Domain.Abstractions;
 using AnkiTools.Domain.Models;
 
@@ -83,6 +82,13 @@ public class AnkiConnectService : IAnkiConnector
         return noteId;
     }
 
+    public async Task SyncAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await InvokeAnkiAsync("sync", new { }, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Null)
+            throw new InvalidOperationException("Réponse AnkiConnect inattendue pour la synchronisation ; vérifiez son état dans Anki.");
+    }
+
     private async Task<IReadOnlyList<string>> GetStringListAsync(string action, object parameters,
         CancellationToken cancellationToken)
     {
@@ -141,12 +147,11 @@ public class AnkiConnectService : IAnkiConnector
     private static List<string> FormatSentencesWithCloze(string word, List<string> sentences)
     {
         var formatted = new List<string>();
-        var wordPattern = new Regex(Regex.Escape(word), RegexOptions.IgnoreCase);
+        var wordPattern = VocabularyWordMatcher.CreatePattern(word);
 
         foreach (var sentence in sentences)
         {
-            var clozeFormatted = wordPattern.Replace(sentence, $"{{{{c1::{word}}}}}",
-                wordPattern.Matches(sentence).Count > 0 ? 1 : 0);
+            var clozeFormatted = wordPattern.Replace(sentence, match => $"{{{{c1::{match.Value}}}}}", 1);
             formatted.Add(clozeFormatted);
         }
 

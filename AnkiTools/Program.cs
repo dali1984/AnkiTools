@@ -49,14 +49,17 @@ builder.ConfigureServices((context, services) =>
         throw new InvalidOperationException("Clé API OpenAI non configurée. Renseignez OPENAI_API_KEY dans le fichier .env ou dans les variables d'environnement.");
 
     services.AddHttpClient();
-    services.AddSingleton<ICardGenerator>(_ => new OpenAICardGenerator(openAiApiKey));
+    services.AddSingleton(_ => new OpenAICardGenerator(openAiApiKey));
+    services.AddSingleton<ICardGenerator>(provider => provider.GetRequiredService<OpenAICardGenerator>());
+    services.AddSingleton<IVocabularySuggestionGenerator>(provider => provider.GetRequiredService<OpenAICardGenerator>());
     services.AddSingleton<AdvancedGrammarActivityDefinition>();
     services.AddSingleton<IGrammarExerciseGenerator>(provider => new OpenAIGrammarExerciseGenerator(
         openAiApiKey, provider.GetRequiredService<AdvancedGrammarActivityDefinition>()));
     services.AddScoped<IAnkiConnector>(provider =>
         new AnkiConnectService(provider.GetRequiredService<HttpClient>(), configuration["AnkiConnect:Url"] ?? "http://localhost:8765"));
     services.AddScoped<CardGenerationService>();
-    services.AddScoped<WorkflowFactory>();
+    services.AddScoped<AnkiModelValidator>();
+    services.AddScoped<VocabularyWorkflow>();
     services.AddScoped<AdvancedGrammarWorkflow>();
 });
 
@@ -66,18 +69,105 @@ try
 {
     using var scope = host.Services.CreateScope();
     var services = scope.ServiceProvider;
-    Console.WriteLine("1. Vocabulaire anglais (exemple : legroom)");
+    Console.WriteLine("1. Vocabulaire");
     Console.WriteLine("2. Exercices Advanced English Grammar In Use Activities");
     var choice = ReadRequired("Votre choix");
 
     if (choice == "1")
     {
-        var workflow = services.GetRequiredService<WorkflowFactory>().CreateWorkflow(Language.English);
-        Console.WriteLine("🔄 Génération de la fiche pour 'legroom'...");
-        var flashCard = await workflow.ExecuteAsync("legroom");
-        Console.WriteLine($"✅ Fiche créée avec succès pour '{flashCard.Word}'");
-        Console.WriteLine($"   Traduction: {flashCard.Content.Translation}");
-        Console.WriteLine($"   Deck: {flashCard.DeckName}");
+        Console.WriteLine("Langue : 1. Anglais  2. Allemand");
+        var language = ReadRequired("Votre choix") switch
+        {
+            "1" => Language.English,
+            "2" => Language.German,
+            _ => throw new ArgumentException("Langue inconnue. Sélectionnez 1 ou 2.")
+        };
+        var deck = ReadRequired("Paquet Anki existant");
+        Console.WriteLine("1. Un mot ou une expression");
+        Console.WriteLine("2. Plusieurs mots ou expressions");
+        Console.WriteLine("3. Mots proposés par l'IA");
+        var mode = ReadRequired("Votre choix");
+        string? level = null;
+        string? domain = null;
+        var count = 0;
+        IReadOnlyList<string>? words = null;
+        if (mode == "1")
+        {
+            words = new[] { ReadRequired("Mot ou expression") };
+        }
+        else if (mode == "2")
+        {
+            words = ReadRequired("Mots ou expressions séparés par des points-virgules").Split(';')
+                .Select(word => word.Trim()).ToArray();
+            if (words.Count is < 1 or > 30 || words.Any(string.IsNullOrWhiteSpace) ||
+                words.Distinct(StringComparer.OrdinalIgnoreCase).Count() != words.Count)
+                throw new ArgumentException("Saisissez entre 1 et 30 mots ou expressions non vides et distincts.");
+        }
+        else if (mode == "3")
+        {
+            if (!int.TryParse(ReadRequired("Nombre de mots (1 à 30)"), out count) || count is < 1 or > 30)
+                throw new ArgumentException("Le nombre de mots doit être compris entre 1 et 30.");
+            level = ReadRequired("Niveau (par exemple B2)");
+            Console.Write("Domaine facultatif (Entrée pour tous les domaines) : ");
+            domain = Console.ReadLine() ?? throw new InvalidOperationException("Saisie interrompue.");
+            domain = string.IsNullOrWhiteSpace(domain) ? null : domain.Trim();
+        }
+        else
+        {
+            throw new ArgumentException("Choix inconnu. Sélectionnez 1, 2 ou 3.");
+        }
+
+        await services.GetRequiredService<AnkiModelValidator>().ValidateDeckAsync(deck);
+        if (mode == "3")
+        {
+            Console.WriteLine("Recherche de mots par l'IA...");
+            words = await services.GetRequiredService<IVocabularySuggestionGenerator>()
+                .GenerateWordsAsync(language, level!, domain, count);
+        }
+        if (words is null)
+            throw new InvalidOperationException("La liste des mots est absente.");
+        Console.WriteLine($"\nMots à ajouter dans '{deck}' : {string.Join("; ", words)}");
+        Console.Write("Générer et ajouter ces fiches ? (oui/non) : ");
+        if (!string.Equals(Console.ReadLine()?.Trim(), "oui", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("Annulé : aucune note n'a été ajoutée.");
+            return;
+        }
+
+        var workflow = services.GetRequiredService<VocabularyWorkflow>();
+        var added = 0;
+        foreach (var word in words)
+        {
+            FlashCard flashCard;
+            try
+            {
+                Console.WriteLine($"Génération pour '{word}'...");
+                flashCard = await workflow.GenerateAsync(word, language, deck,
+                    onRetry: attempt => Console.WriteLine($"Les phrases ne contiennent pas toutes la forme exacte ; nouvelle tentative {attempt}/3..."));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException or System.ClientModel.ClientResultException)
+            {
+                Console.Error.WriteLine($"Échec de génération pour '{word}' : {ex.Message}");
+                Console.Error.WriteLine($"{added} ajout(s) confirmés sur {words.Count}. Aucun autre ajout tenté.");
+                Environment.ExitCode = 1;
+                return;
+            }
+            try
+            {
+                await workflow.AddAsync(flashCard);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException)
+            {
+                Console.Error.WriteLine($"Échec ou résultat inconnu pour '{word}' : {ex.Message}");
+                Console.Error.WriteLine($"{added} ajout(s) confirmés sur {words.Count}. Aucun autre ajout tenté.");
+                Console.Error.WriteLine("Vérifiez dans Anki avant de recommencer : cette note peut avoir été ajoutée malgré l'erreur.");
+                Environment.ExitCode = 1;
+                return;
+            }
+            added++;
+            Console.WriteLine($"✅ Fiche ajoutée : {flashCard.Word} — {flashCard.Content.Translation}");
+        }
+        Console.WriteLine($"{added} fiche(s) ajoutée(s) dans '{deck}'.");
     }
     else if (choice == "2")
     {
@@ -134,6 +224,19 @@ try
     else
     {
         throw new ArgumentException("Choix inconnu. Sélectionnez 1 ou 2.");
+    }
+
+    Console.WriteLine("Synchronisation de la collection Anki...");
+    try
+    {
+        await services.GetRequiredService<IAnkiConnector>().SyncAsync();
+        Console.WriteLine("Demande de synchronisation acceptée par AnkiConnect. Vérifiez son état dans Anki.");
+    }
+    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException)
+    {
+        Console.Error.WriteLine($"Les notes ont été ajoutées localement, mais la synchronisation n'a pas pu être confirmée : {ex.Message}");
+        Console.Error.WriteLine("Vérifiez la synchronisation dans Anki ; il n'est pas nécessaire de recréer les notes.");
+        Environment.ExitCode = 1;
     }
 }
 catch (Exception ex)

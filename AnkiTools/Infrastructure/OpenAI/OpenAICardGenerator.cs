@@ -10,7 +10,7 @@ using AnkiTools.Domain.Models;
 /// <summary>
 /// Générateur de fiches utilisant l'API OpenAI
 /// </summary>
-public class OpenAICardGenerator : ICardGenerator
+public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerator
 {
     private readonly ChatClient _chatClient;
     private static readonly Dictionary<Language, string> LanguagePrompts = new()
@@ -26,6 +26,7 @@ public class OpenAICardGenerator : ICardGenerator
             4. "antonyms": Une liste de 2 ou 3 antonymes en anglais.
             5. "collocations": Une liste de 2 ou 3 collocations courantes en anglais.
 
+            Chaque phrase doit contenir exactement le mot ou l'expression "{0}" sous sa forme complète et inchangée, pas une conjugaison, un pluriel ou une partie d'un autre mot. La majuscule initiale est permise. Construis des phrases naturelles autour de cette forme.
             Réponds EXCLUSIVEMENT avec un objet JSON valide, sans texte additionnel.
             """
         },
@@ -40,6 +41,7 @@ public class OpenAICardGenerator : ICardGenerator
             4. "antonyms": Eine Liste von 2 oder 3 Antonymen auf Deutsch.
             5. "collocations": Eine Liste von 2 oder 3 häufigen Kollokationen auf Deutsch.
 
+            Jeder Satz muss "{0}" vollständig und unverändert enthalten, nicht als flektierte Form oder Teil eines anderen Wortes. Groß- und Kleinschreibung darf variieren. Formuliere natürliche Sätze um diese Form.
             Antworte AUSSCHLIESSLICH mit einem gültigen JSON-Objekt, ohne zusätzliche Texte.
             """
         }
@@ -82,6 +84,39 @@ public class OpenAICardGenerator : ICardGenerator
 
         ValidateCardContent(cardContent);
         return cardContent;
+    }
+
+    public async Task<IReadOnlyList<string>> GenerateWordsAsync(Language language, string level, string? domain, int count,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(level);
+        if (count is < 1 or > 30)
+            throw new ArgumentOutOfRangeException(nameof(count), "Le nombre de mots doit être compris entre 1 et 30.");
+        var languageName = language switch
+        {
+            Language.English => "English",
+            Language.German => "German",
+            _ => throw new NotSupportedException($"Langage {language} non supporté")
+        };
+        var prompt = $$"""
+            Suggest exactly {{count}} distinct {{languageName}} vocabulary words or short expressions for a learner.
+            CEFR level (JSON string): {{JsonSerializer.Serialize(level)}}
+            Optional subject area (JSON string or null): {{JsonSerializer.Serialize(domain)}}
+            If a subject area is provided, all suggestions must relate to it; otherwise choose varied topics.
+            Return only a JSON array of strings, without numbering, translations, or Markdown.
+            """;
+        var response = await _chatClient.CompleteChatAsync(new[] { new UserChatMessage(prompt) }, new()
+        {
+            Temperature = 0.9f
+        }, cancellationToken);
+        var words = JsonSerializer.Deserialize<List<string?>>(CleanJsonContent(response.Value.Content[0].Text))
+            ?? throw new InvalidOperationException("L'IA n'a pas renvoyé de liste de mots.");
+        if (words.Count != count || words.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidOperationException($"L'IA doit fournir exactement {count} mots ou expressions non vides.");
+        var normalized = words.Select(word => word!.Trim()).ToArray();
+        if (normalized.Distinct(StringComparer.OrdinalIgnoreCase).Count() != count)
+            throw new InvalidOperationException("L'IA a proposé des mots ou expressions en double.");
+        return normalized;
     }
 
     private static string CleanJsonContent(string jsonContent)

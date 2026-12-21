@@ -19,6 +19,7 @@ public interface IAnkiConnector
     Task<IReadOnlyList<string>> GetModelFieldNamesAsync(string modelName, CancellationToken cancellationToken = default);
     Task<long> AddNoteAsync(string deckName, string modelName, IReadOnlyDictionary<string, string> fields,
         IReadOnlyList<string> tags, CancellationToken cancellationToken = default);
+    Task SyncAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Vérifie la connexion avec Anki

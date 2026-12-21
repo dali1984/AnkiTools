@@ -9,13 +9,15 @@ public sealed class AdvancedGrammarWorkflow
     private readonly IAnkiConnector _anki;
     private readonly IGrammarExerciseGenerator _generator;
     private readonly AdvancedGrammarActivityDefinition _definition;
+    private readonly AnkiModelValidator _modelValidator;
 
     public AdvancedGrammarWorkflow(IAnkiConnector anki, IGrammarExerciseGenerator generator,
-        AdvancedGrammarActivityDefinition definition)
+        AdvancedGrammarActivityDefinition definition, AnkiModelValidator modelValidator)
     {
-        _anki = anki;
-        _generator = generator;
-        _definition = definition;
+        _anki = anki ?? throw new ArgumentNullException(nameof(anki));
+        _generator = generator ?? throw new ArgumentNullException(nameof(generator));
+        _definition = definition ?? throw new ArgumentNullException(nameof(definition));
+        _modelValidator = modelValidator ?? throw new ArgumentNullException(nameof(modelValidator));
     }
 
     public async Task<IReadOnlyList<AdvancedGrammarActivity>> GenerateAsync(string deckName, string topic,
@@ -27,19 +29,8 @@ public sealed class AdvancedGrammarWorkflow
         if (count is < 1 or > 30)
             throw new ArgumentOutOfRangeException(nameof(count), "Le nombre d'exercices doit être compris entre 1 et 30.");
 
-        var decks = await _anki.GetDeckNamesAsync(cancellationToken);
-        if (!decks.Contains(deckName, StringComparer.Ordinal))
-            throw new InvalidOperationException($"Le paquet Anki '{deckName}' n'existe pas.");
-
-        var models = await _anki.GetModelNamesAsync(cancellationToken);
-        if (!models.Contains(AdvancedGrammarActivityDefinition.ModelName, StringComparer.Ordinal))
-            throw new InvalidOperationException($"Le type de note Anki '{AdvancedGrammarActivityDefinition.ModelName}' n'existe pas.");
-
-        var actualFields = await _anki.GetModelFieldNamesAsync(AdvancedGrammarActivityDefinition.ModelName, cancellationToken);
-        var missing = AdvancedGrammarActivityDefinition.FieldNames.Except(actualFields, StringComparer.Ordinal).ToArray();
-        var extra = actualFields.Except(AdvancedGrammarActivityDefinition.FieldNames, StringComparer.Ordinal).ToArray();
-        if (missing.Length > 0 || extra.Length > 0)
-            throw new InvalidOperationException($"Champs Anki incompatibles. Manquants : {string.Join(", ", missing)}. Supplémentaires : {string.Join(", ", extra)}.");
+        await _modelValidator.ValidateAsync(deckName, AdvancedGrammarActivityDefinition.ModelName,
+            AdvancedGrammarActivityDefinition.FieldNames, cancellationToken);
 
         const int maxAttempts = 3;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
