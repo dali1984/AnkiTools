@@ -56,6 +56,16 @@ cd E:\git\AnkiTools\AnkiTools
 dotnet run
 ```
 
+Choisissez le parcours de vocabulaire existant ou les exercices de grammaire. Pour ces derniers, indiquez un paquet Anki existant, le sujet, le nombre de notes (1 à 30) et le niveau. Anki doit être ouvert avec AnkiConnect et le type de note `Advanced English Grammar In Use Activities` doit déjà exister, avec notamment le champ `Extra`. L'application vérifie les noms exacts des champs et affiche les exercices avant confirmation. Elle ne crée ni paquet ni type de note. Une note peut produire un nombre de cartes différent selon le modèle Anki.
+
+Le champ `Extra` contient une explication générée en anglais de la règle et du choix de la forme dans la phrase. Relisez-la dans l'aperçu avant confirmation : l'IA peut se tromper. Pour la voir lors des révisions, vérifiez que le modèle de carte Anki affiche `{{Extra}}`, par exemple sur le verso. Le champ `Audio` contient la phrase complète avec la bonne réponse (sans marqueur cloze), tandis que `Question` affiche cette même réponse masquée avec `{{c1::...}}`.
+
+Si un exercice généré ne respecte pas le format attendu, l'application régénère tout le lot, jusqu'à trois tentatives au total. Chaque tentative peut entraîner un nouvel appel API et des frais. Si toutes échouent, aucune note n'est ajoutée et la dernière erreur est affichée.
+
+La structure est définie par `AdvancedGrammarActivity` et `AdvancedGrammarActivityDefinition`, qui contient aussi le prompt et les règles de conversion. Les hypothèses actuelles sont : un identifiant unique au format UUID sans tirets, Image vide, Audio rempli avec la phrase complète, une seule bonne réponse masquée avec `{{c1::...}}`, et quatre choix séparés par des points-virgules. Les choix ne peuvent contenir ni point-virgule, ni HTML, ni esperluette. Adaptez cette définition si les modèles recto/verso de votre collection imposent d'autres règles. L'application compare les noms des champs, mais ne peut pas vérifier automatiquement la logique des modèles ou la justesse grammaticale : relisez les propositions avant de confirmer.
+
+En cas d'erreur pendant l'envoi, l'application s'arrête et indique le nombre d'ajouts confirmés ainsi que l'identifiant concerné. Vérifiez dans Anki si cette note a été ajoutée avant de recommencer : une réponse réseau perdue peut rendre son résultat incertain, et une nouvelle génération crée de nouveaux identifiants.
+
 ---
 
 ## 🔐 Sécurité

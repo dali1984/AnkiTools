@@ -60,6 +60,38 @@ public class AnkiConnectService : IAnkiConnector
         await InvokeAnkiAsync("addNote", new { note }, cancellationToken);
     }
 
+    public Task<IReadOnlyList<string>> GetDeckNamesAsync(CancellationToken cancellationToken = default) =>
+        GetStringListAsync("deckNames", new { }, cancellationToken);
+
+    public Task<IReadOnlyList<string>> GetModelNamesAsync(CancellationToken cancellationToken = default) =>
+        GetStringListAsync("modelNames", new { }, cancellationToken);
+
+    public Task<IReadOnlyList<string>> GetModelFieldNamesAsync(string modelName, CancellationToken cancellationToken = default) =>
+        GetStringListAsync("modelFieldNames", new { modelName }, cancellationToken);
+
+    public async Task<long> AddNoteAsync(string deckName, string modelName, IReadOnlyDictionary<string, string> fields,
+        IReadOnlyList<string> tags, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deckName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelName);
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(tags);
+        var note = new { deckName, modelName, fields, options = new { allowDuplicate = false }, tags };
+        var result = await InvokeAnkiAsync("addNote", new { note }, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Number || !result.TryGetInt64(out var noteId))
+            throw new InvalidOperationException("AnkiConnect n'a pas renvoyé d'identifiant de note valide ; vérifiez la collection avant de réessayer.");
+        return noteId;
+    }
+
+    private async Task<IReadOnlyList<string>> GetStringListAsync(string action, object parameters,
+        CancellationToken cancellationToken)
+    {
+        var result = await InvokeAnkiAsync(action, parameters, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Array || result.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))
+            throw new InvalidOperationException($"Réponse AnkiConnect invalide pour {action}.");
+        return result.EnumerateArray().Select(item => item.GetString()!).ToArray();
+    }
+
     public async Task<bool> IsConnectedAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -84,14 +116,18 @@ public class AnkiConnectService : IAnkiConnector
         };
 
         var json = JsonSerializer.Serialize(payload);
-        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        using var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
 
-        var response = await _httpClient.PostAsync(_ankiConnectUrl, content, cancellationToken);
+        using var response = await _httpClient.PostAsync(_ankiConnectUrl, content, cancellationToken);
+        response.EnsureSuccessStatusCode();
         var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
 
         var result = JsonSerializer.Deserialize<JsonElement>(responseContent);
 
-        if (result.TryGetProperty("error", out var errorProperty) && !errorProperty.ValueEquals((byte[])null))
+        if (result.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Réponse AnkiConnect invalide");
+
+        if (result.TryGetProperty("error", out var errorProperty) && errorProperty.ValueKind != JsonValueKind.Null)
         {
             throw new InvalidOperationException($"AnkiConnect error: {errorProperty}");
         }

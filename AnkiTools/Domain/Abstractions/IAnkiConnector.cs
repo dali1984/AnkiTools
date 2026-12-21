@@ -14,6 +14,12 @@ public interface IAnkiConnector
     /// <param name="cancellationToken">Token d'annulation</param>
     Task AddCardAsync(FlashCard flashCard, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<string>> GetDeckNamesAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> GetModelNamesAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> GetModelFieldNamesAsync(string modelName, CancellationToken cancellationToken = default);
+    Task<long> AddNoteAsync(string deckName, string modelName, IReadOnlyDictionary<string, string> fields,
+        IReadOnlyList<string> tags, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Vérifie la connexion avec Anki
     /// </summary>
