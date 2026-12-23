@@ -23,16 +23,18 @@ public class CardGenerationService
         Language language,
         string deckName,
         List<string>? tags = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string level = "B2/C1")
     {
         if (string.IsNullOrWhiteSpace(word))
             throw new ArgumentException("Le mot ne peut pas être vide", nameof(word));
 
         if (string.IsNullOrWhiteSpace(deckName))
             throw new ArgumentException("Le nom du deck ne peut pas être vide", nameof(deckName));
+        ArgumentException.ThrowIfNullOrWhiteSpace(level);
 
         // Générer le contenu via IA
-        var content = await _cardGenerator.GenerateAsync(word, language, cancellationToken);
+        var content = await _cardGenerator.GenerateAsync(word, language, cancellationToken, level);
 
         // Créer la fiche
         var flashCard = new FlashCard

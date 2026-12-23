@@ -39,24 +39,36 @@ public class AnkiConnectService : IAnkiConnector
         // Champ de lecture (sans cloze)
         var readField = textField.Replace("{{c1::", "").Replace("}}", "");
 
-        var note = new
+        if (flashCard.ImagePng is { Length: > 0 } image)
         {
-            deckName = flashCard.DeckName,
-            modelName = "Cloze",
-            fields = new Dictionary<string, string>
+            var filename = $"ankitools_{Guid.NewGuid():N}.png";
+            var stored = await InvokeAnkiAsync("storeMediaFile", new { filename, data = Convert.ToBase64String(image) }, cancellationToken);
+            if (stored.ValueKind != JsonValueKind.String || stored.GetString() != filename)
+                throw new InvalidOperationException("AnkiConnect n'a pas confirmé l'enregistrement de l'image ; aucune note n'a été ajoutée.");
+            textField += $"<br><br><img src=\"{filename}\" style=\"width: 180px; max-width: 100%; height: auto;\">";
+        }
+        else if (flashCard.ImagePng is not null)
+        {
+            throw new InvalidOperationException("L'image générée est vide ; la note n'a pas été ajoutée.");
+        }
+
+        var note = new Dictionary<string, object>
+        {
+            ["deckName"] = flashCard.DeckName,
+            ["modelName"] = "Cloze",
+            ["fields"] = new Dictionary<string, string>
             {
                 ["Text"] = textField,
                 ["Back Extra"] = backExtraField,
                 ["Read"] = readField
             },
-            options = new
-            {
-                allowDuplicate = false
-            },
-            tags = flashCard.Tags
+            ["options"] = new { allowDuplicate = false },
+            ["tags"] = flashCard.Tags
         };
 
-        await InvokeAnkiAsync("addNote", new { note }, cancellationToken);
+        var result = await InvokeAnkiAsync("addNote", new { note }, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Number || !result.TryGetInt64(out _))
+            throw new InvalidOperationException("AnkiConnect n'a pas renvoyé d'identifiant de note valide ; vérifiez la collection avant de réessayer.");
     }
 
     public Task<IReadOnlyList<string>> GetDeckNamesAsync(CancellationToken cancellationToken = default) =>
@@ -67,6 +79,35 @@ public class AnkiConnectService : IAnkiConnector
 
     public Task<IReadOnlyList<string>> GetModelFieldNamesAsync(string modelName, CancellationToken cancellationToken = default) =>
         GetStringListAsync("modelFieldNames", new { modelName }, cancellationToken);
+
+    public async Task<IReadOnlyList<AnkiCardTemplate>> GetModelTemplatesAsync(string modelName, CancellationToken cancellationToken = default)
+    {
+        var result = await InvokeAnkiAsync("modelTemplates", new { modelName }, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Réponse AnkiConnect invalide pour modelTemplates.");
+        var templates = new List<AnkiCardTemplate>();
+        foreach (var item in result.EnumerateObject())
+        {
+            if (item.Value.ValueKind != JsonValueKind.Object ||
+                !item.Value.TryGetProperty("Front", out var front) || front.ValueKind != JsonValueKind.String ||
+                !item.Value.TryGetProperty("Back", out var back) || back.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException("Modèle de carte Anki invalide.");
+            templates.Add(new AnkiCardTemplate(item.Name, front.GetString()!, back.GetString()!));
+        }
+        return templates;
+    }
+
+    public async Task CreateModelAsync(string modelName, IReadOnlyList<string> fields, AnkiCardTemplate template, CancellationToken cancellationToken = default)
+    {
+        var result = await InvokeAnkiAsync("createModel", new
+        {
+            modelName,
+            inOrderFields = fields,
+            cardTemplates = new[] { new { Name = template.Name, Front = template.Front, Back = template.Back } }
+        }, cancellationToken);
+        if (result.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("AnkiConnect n'a pas confirmé la création du type de note ; vérifiez Anki avant de réessayer.");
+    }
 
     public async Task<long> AddNoteAsync(string deckName, string modelName, IReadOnlyDictionary<string, string> fields,
         IReadOnlyList<string> tags, CancellationToken cancellationToken = default)
@@ -135,7 +176,7 @@ public class AnkiConnectService : IAnkiConnector
 
         if (result.TryGetProperty("error", out var errorProperty) && errorProperty.ValueKind != JsonValueKind.Null)
         {
-            throw new InvalidOperationException($"AnkiConnect error: {errorProperty}");
+            throw new AnkiConnectException(errorProperty.ToString());
         }
 
         if (!result.TryGetProperty("result", out var resultProperty))

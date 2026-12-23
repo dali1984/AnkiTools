@@ -20,6 +20,8 @@ public class FlashCard
     /// </summary>
     public required CardContent Content { get; set; }
 
+    public byte[]? ImagePng { get; set; }
+
     /// <summary>
     /// Date de création
     /// </summary>

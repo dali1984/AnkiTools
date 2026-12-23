@@ -52,6 +52,8 @@ builder.ConfigureServices((context, services) =>
     services.AddSingleton(_ => new OpenAICardGenerator(openAiApiKey));
     services.AddSingleton<ICardGenerator>(provider => provider.GetRequiredService<OpenAICardGenerator>());
     services.AddSingleton<IVocabularySuggestionGenerator>(provider => provider.GetRequiredService<OpenAICardGenerator>());
+    services.AddSingleton<IVocabularyImageGenerator>(_ => new OpenAIVocabularyImageGenerator(openAiApiKey,
+        configuration["OpenAI:ImageModel"] ?? throw new InvalidOperationException("Le modèle d'image OpenAI n'est pas configuré (OpenAI:ImageModel).")));
     services.AddSingleton<AdvancedGrammarActivityDefinition>();
     services.AddSingleton<IGrammarExerciseGenerator>(provider => new OpenAIGrammarExerciseGenerator(
         openAiApiKey, provider.GetRequiredService<AdvancedGrammarActivityDefinition>()));
@@ -117,6 +119,16 @@ try
             throw new ArgumentException("Choix inconnu. Sélectionnez 1, 2 ou 3.");
         }
 
+        if (mode != "3")
+            level = ReadRequired("Niveau des phrases (par exemple A1 ou B2)");
+        var imageChoice = ReadRequired("Générer une image par fiche ? (oui/non)");
+        if (!string.Equals(imageChoice, "oui", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(imageChoice, "non", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Répondez oui ou non pour la génération d'images.");
+        var includeImages = string.Equals(imageChoice, "oui", StringComparison.OrdinalIgnoreCase);
+        if (includeImages)
+            Console.WriteLine("La génération d'images utilise OpenAI et entraîne des frais supplémentaires par image.");
+
         await services.GetRequiredService<AnkiModelValidator>().ValidateDeckAsync(deck);
         if (mode == "3")
         {
@@ -143,7 +155,13 @@ try
             {
                 Console.WriteLine($"Génération pour '{word}'...");
                 flashCard = await workflow.GenerateAsync(word, language, deck,
-                    onRetry: attempt => Console.WriteLine($"Les phrases ne contiennent pas toutes la forme exacte ; nouvelle tentative {attempt}/3..."));
+                    onRetry: attempt => Console.WriteLine($"Les phrases ne contiennent pas toutes la forme exacte ; nouvelle tentative {attempt}/3..."),
+                    level: level!);
+                if (includeImages)
+                {
+                    Console.WriteLine($"Génération de l'image pour '{word}'...");
+                    flashCard.ImagePng = await services.GetRequiredService<IVocabularyImageGenerator>().GenerateAsync(flashCard);
+                }
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or TaskCanceledException or System.ClientModel.ClientResultException)
             {

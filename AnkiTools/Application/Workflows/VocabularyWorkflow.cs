@@ -16,11 +16,12 @@ public sealed class VocabularyWorkflow
     }
 
     public async Task<FlashCard> GenerateAsync(string word, Language language, string deckName,
-        CancellationToken cancellationToken = default, Action<int>? onRetry = null)
+        CancellationToken cancellationToken = default, Action<int>? onRetry = null, string level = "B2/C1")
     {
         if (string.IsNullOrWhiteSpace(word))
             throw new ArgumentException("Le mot ne peut pas être vide", nameof(word));
         ArgumentException.ThrowIfNullOrWhiteSpace(deckName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(level);
 
         var tags = language switch
         {
@@ -33,7 +34,7 @@ public sealed class VocabularyWorkflow
         var pattern = VocabularyWordMatcher.CreatePattern(word.Trim());
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var flashCard = await _cardGenerationService.GenerateCardAsync(word.Trim(), language, deckName, tags, cancellationToken);
+            var flashCard = await _cardGenerationService.GenerateCardAsync(word.Trim(), language, deckName, tags, cancellationToken, level);
             if (flashCard.Content.Sentences is { Count: >= 2 } sentences &&
                 sentences.All(sentence => !string.IsNullOrWhiteSpace(sentence) && pattern.IsMatch(sentence)))
                 return flashCard;

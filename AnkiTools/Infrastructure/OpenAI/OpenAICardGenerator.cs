@@ -10,7 +10,7 @@ using AnkiTools.Domain.Models;
 /// <summary>
 /// Générateur de fiches utilisant l'API OpenAI
 /// </summary>
-public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerator
+public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerator, ISimpleVocabularyGenerator
 {
     private readonly ChatClient _chatClient;
     private static readonly Dictionary<Language, string> LanguagePrompts = new()
@@ -18,9 +18,9 @@ public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerato
         {
             Language.English,
             """
-            Tu es un assistant pédagogique expert en anglais (niveau B2/C1). 
+            Tu es un assistant pédagogique expert en anglais (niveau {1}).
             Pour le mot ou l'expression : "{0}", génère les éléments suivants au format JSON strict :
-            1. "sentences": Une liste de 2 phrases d'exemple naturelles et professionnelles en anglais intégrant le mot.
+            1. "sentences": Une liste de 2 phrases d'exemple naturelles en anglais adaptées au niveau {1} intégrant le mot.
             2. "translation": La traduction principale en français.
             3. "synonyms": Une liste de 2 ou 3 synonymes en anglais.
             4. "antonyms": Une liste de 2 ou 3 antonymes en anglais.
@@ -33,9 +33,9 @@ public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerato
         {
             Language.German,
             """
-            Du bist ein Pädagoge-Assistent mit Expertise in Deutsch (Niveau B2/C1).
+            Du bist ein Pädagoge-Assistent mit Expertise in Deutsch (Niveau {1}).
             Für das Wort oder den Ausdruck: "{0}", generiere die folgenden Elemente im strikten JSON-Format:
-            1. "sentences": Eine Liste von 2 natürlichen und professionellen Beispielsätzen auf Deutsch mit dem Wort.
+            1. "sentences": Eine Liste von 2 natürlichen Beispielsätzen auf Deutsch auf Niveau {1} mit dem Wort.
             2. "translation": Die Hauptübersetzung ins Französische.
             3. "synonyms": Eine Liste von 2 oder 3 Synonymen auf Deutsch.
             4. "antonyms": Eine Liste von 2 oder 3 Antonymen auf Deutsch.
@@ -54,15 +54,16 @@ public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerato
     }
 
     public async Task<CardContent> GenerateAsync(string word, Language language,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string level = "B2/C1")
     {
         if (string.IsNullOrWhiteSpace(word))
             throw new ArgumentException("Le mot ne peut pas être vide", nameof(word));
+        ArgumentException.ThrowIfNullOrWhiteSpace(level);
 
         if (!LanguagePrompts.TryGetValue(language, out var promptTemplate))
             throw new NotSupportedException($"Langage {language} non supporté");
 
-        var prompt = string.Format(promptTemplate, word);
+        var prompt = string.Format(promptTemplate, word, level);
 
         var messages = new[]
         {
@@ -84,6 +85,40 @@ public class OpenAICardGenerator : ICardGenerator, IVocabularySuggestionGenerato
 
         ValidateCardContent(cardContent);
         return cardContent;
+    }
+
+    public async Task<SimpleVocabularyCard> GenerateSimpleAsync(string word, Language language, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(word);
+        word = word.Trim();
+        var languageName = language switch
+        {
+            Language.English => "English",
+            Language.German => "German",
+            _ => throw new NotSupportedException($"Langage {language} non supporté")
+        };
+        var prompt = $$"""
+            Create a simple French-to-{{languageName}} vocabulary card for this input (a JSON string): {{JsonSerializer.Serialize(word)}}
+            Return only a JSON object with two string properties: "front" for the concise French translation and "back" for the original word or expression in {{languageName}}.
+            Do not include examples, explanations, markup or line breaks. Keep the original spelling, changing capitalization only if necessary.
+            For a German singular noun, include the appropriate definite article (der, die or das) before the noun, without repeating an existing article. For other words do not add an article.
+            Example: Haus -> {"front":"une maison","back":"das Haus"}.
+            """;
+        var response = await _chatClient.CompleteChatAsync(new[] { new UserChatMessage(prompt) }, new() { Temperature = 0.2f }, cancellationToken);
+        var card = JsonSerializer.Deserialize<SimpleVocabularyCard>(CleanJsonContent(response.Value.Content[0].Text),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (card is null || string.IsNullOrWhiteSpace(card.Front) || string.IsNullOrWhiteSpace(card.Back) ||
+            card.Front.Contains('\n') || card.Front.Contains('\r') || card.Back.Contains('\n') || card.Back.Contains('\r'))
+            throw new InvalidOperationException("L'IA n'a pas renvoyé une traduction et un mot valides sur une seule ligne.");
+        var back = card.Back.Trim();
+        var matchesWord = string.Equals(back, word, StringComparison.OrdinalIgnoreCase);
+        if (!matchesWord && language == Language.German)
+            matchesWord = new[] { "der ", "die ", "das " }.Any(article =>
+                back.StartsWith(article, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(back[article.Length..], word, StringComparison.OrdinalIgnoreCase));
+        if (!matchesWord)
+            throw new InvalidOperationException($"Le mot retourné par l'IA ne correspond pas à « {word} » : « {back} ».");
+        return new SimpleVocabularyCard(card.Front.Trim(), back);
     }
 
     public async Task<IReadOnlyList<string>> GenerateWordsAsync(Language language, string level, string? domain, int count,
